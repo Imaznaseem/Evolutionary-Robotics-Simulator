@@ -17,71 +17,23 @@ class DifferentialDriveRobot:
         self.left_motor_speed  = 0 
         self.right_motor_speed = 0 
 
-        # The Lidar from Exercise 2.b
         self.lidar = LidarSensor(max_distance_cm=800, angular_resolution_deg=1)
 
-        # Timers for Behavior 3 (Random Turns)
         self.time_since_turn = 0
         self.turn_interval = random.randint(4, 10) # Turn every 4 to 10 seconds
         self.is_turning = False
         self.turn_time_left = 0
 
     def move(self, robot_timestep): 
+        # 1. Calculate physics and slide across the board
         self._step_kinematics(robot_timestep)
+        
+        # 2. Check if we crashed into a wall
         self.collided = self.env.check_collision(self.get_robot_pose(), self.get_robot_radius())
+        
+        # 3. Fire the Lidar to look around
         self.sense()
 
-        if not self.lidar.latest_readings:
-            return
-            
-        # Get distances from the Lidar
-        dist_center = self.lidar.latest_readings[0][0]
-        dist_left = self.lidar.latest_readings[270][0]
-        dist_right = self.lidar.latest_readings[90][0]
-
-        self.time_since_turn += robot_timestep
-
-        # ==========================================
-        # EXERCISE 3: SUBSUMPTION ARCHITECTURE
-        # ==========================================
-
-        # BEHAVIOR 3: Random Exploration (Highest Priority if active)
-        # Prevents the robot from getting trapped in infinite loops!
-        if not self.is_turning and self.time_since_turn > self.turn_interval:
-            self.is_turning = True
-            self.turn_time_left = random.uniform(0.5, 2.5) # Spin for a random duration
-            self.time_since_turn = 0
-            self.turn_interval = random.randint(4, 10)
-
-        if self.is_turning:
-            self.left_motor_speed = -pi / 4
-            self.right_motor_speed = pi / 4
-            self.turn_time_left -= robot_timestep
-            if self.turn_time_left <= 0:
-                self.is_turning = False 
-
-        # BEHAVIOR 1: Obstacle Avoidance (Survival is top priority!)
-        elif dist_center < 50 or dist_left < 40:
-            # Danger ahead! Spin sharply to the right.
-            self.left_motor_speed = pi / 2
-            self.right_motor_speed = -pi / 2
-
-        # BEHAVIOR 2: Wall Following
-        elif dist_right < 90:
-            # We see a wall on the right. Try to keep it exactly 50cm away.
-            if dist_right < 50:
-                # Too close! Drift slightly left.
-                self.left_motor_speed = pi / 8
-                self.right_motor_speed = pi / 4
-            else:
-                # Too far! Drift slightly right.
-                self.left_motor_speed = pi / 4
-                self.right_motor_speed = pi / 8
-
-        # DEFAULT: Drive Straight
-        else:
-            self.left_motor_speed = pi / 3
-            self.right_motor_speed = pi / 3
 
     def _step_kinematics(self, robot_timestep):
         for _ in range(int(robot_timestep / self.kinematic_timestep)): 

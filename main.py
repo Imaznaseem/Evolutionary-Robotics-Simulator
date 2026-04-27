@@ -1,68 +1,112 @@
 import pygame
-from pygame.locals import QUIT, KEYDOWN
+import neat
+import os
+from pygame.locals import QUIT
 from shapely.geometry import LineString
 from environment import Environment
 from robot import DifferentialDriveRobot
 
-USE_VISUALIZATION = True
-PAUSE = False
 pygame.init()
+pygame.font.init()
 
 width, height = 1200, 800 
 env = Environment(width, height)
+env.obstacle_walls.append((LineString([(200, 200), (600, 200)]), (0, 255, 255))) 
 
-# --- EXERCISE 3: COMPLEX ENVIRONMENT ---
-# Let's build a "house" with a hallway and a room inside the simulator!
-env.obstacle_walls.append((LineString([(200, 200), (600, 200)]), (0, 255, 255))) # Top wall
-env.obstacle_walls.append((LineString([(200, 200), (200, 500)]), (0, 255, 255))) # Left wall
-env.obstacle_walls.append((LineString([(200, 500), (400, 500)]), (0, 255, 255))) # Bottom wall
-env.obstacle_walls.append((LineString([(600, 200), (600, 350)]), (0, 255, 255))) # Right wall (with a door gap!)
-env.obstacle_walls.append((LineString([(800, 400), (1000, 600)]), (255, 100, 0))) # Angled obstacle
+GEN = 0
 
-robot_timestep = 0.1 
+def eval_genomes(genomes, config):
+    global GEN
+    GEN += 1
+    
+    robots = []
+    nets = []
+    ge = []
 
-# Start the robot outside the rooms
-robot = DifferentialDriveRobot(env, 100, 100, 0)
+    for genome_id, genome in genomes:
+        net = neat.nn.FeedForwardNetwork.create(genome, config)
+        nets.append(net)
+        robots.append(DifferentialDriveRobot(env, 100, 100, 0))
+        genome.fitness = 0 
+        ge.append(genome)
 
-screen = pygame.display.set_mode((width, height))
-pygame.display.set_caption("Exercise 3: Roomba Explorer")
+    screen = pygame.display.set_mode((width, height))
+    
+    MAX_FRAMES = 300 
+    current_frame = 0
 
-def main():
-    global USE_VISUALIZATION, PAUSE
-    start_time = pygame.time.get_ticks()
+    run = True
+    while run and len(robots) > 0 and current_frame < MAX_FRAMES:
+        current_frame += 1
 
-    running = True
-    while running:
+        dt = 0.1 
+
         for event in pygame.event.get():
             if event.type == QUIT:
-                running = False
-            if event.type == KEYDOWN:
-                if event.key == pygame.K_h:
-                    USE_VISUALIZATION = not USE_VISUALIZATION
-                if event.key == pygame.K_SPACE:
-                    PAUSE = not PAUSE
+                run = False
+                pygame.quit()
+                quit()
 
-        if not PAUSE:
-            robot.move(robot_timestep)
+        for i, robot in reversed(list(enumerate(robots))): 
 
-        if USE_VISUALIZATION:
-            screen.fill((0, 0, 0))
-            env.draw(screen)
-            robot.draw(screen)
+            forward_speed = (robot.left_motor_speed + robot.right_motor_speed) / 2.0
+            if forward_speed > 0:
+                ge[i].fitness += forward_speed * 0.1 
+            else:
+                ge[i].fitness -= 0.1
+
+            if robot.lidar.latest_readings:
+                dist_center = robot.lidar.latest_readings[0][0]
+                dist_right = robot.lidar.latest_readings[90][0]
+                dist_left = robot.lidar.latest_readings[270][0]
+
+                output = nets[i].activate((dist_left, dist_center, dist_right))
+
+                robot.left_motor_speed = output[0] * 5.0 
+                robot.right_motor_speed = output[1] * 5.0
+
+            robot.move(dt)
 
             if robot.collided:
-                drawBoom()
+                ge[i].fitness -= 10.0 
+                robots.pop(i)
+                nets.pop(i)
+                ge.pop(i)
 
-            pygame.display.flip()
-            pygame.display.update()
+        screen.fill((0, 0, 0))
+        env.draw(screen)
+        for robot in robots:
+            robot.draw(screen)
+            
+        font = pygame.font.SysFont("comicsansms", 30)
+        text1 = font.render(f"Generation: {GEN}", True, (255, 255, 255))
+        text2 = font.render(f"Survivors: {len(robots)} / 50", True, (255, 255, 255))
+        text3 = font.render(f"Frames Left: {MAX_FRAMES - current_frame}", True, (255, 255, 255))
+        
+        screen.blit(text1, (10, 10))
+        screen.blit(text2, (10, 50))
+        screen.blit(text3, (10, 90))
 
-    pygame.quit()
+        pygame.display.update()
 
-def drawBoom():
-    font = pygame.font.SysFont("comicsansms", 172)
-    text_surface = font.render('BOOM', True, (255, 0, 0))
-    text_rect = text_surface.get_rect(center=(width/2, height/2))
-    screen.blit(text_surface, text_rect)
 
-if __name__ == "__main__":
-    main()
+def run_neat(config_path):
+    config = neat.config.Config(
+        neat.DefaultGenome, neat.DefaultReproduction,
+        neat.DefaultSpeciesSet, neat.DefaultStagnation,
+        config_path
+    )
+
+    p = neat.Population(config)
+
+    p.add_reporter(neat.StdOutReporter(True))
+    stats = neat.StatisticsReporter()
+    p.add_reporter(stats)
+
+    winner = p.run(eval_genomes, 50)
+    print('\nBest genome:\n{!s}'.format(winner))
+
+if __name__ == '__main__':
+    local_dir = os.path.dirname(__file__)
+    config_path = os.path.join(local_dir, 'config.txt')
+    run_neat(config_path)

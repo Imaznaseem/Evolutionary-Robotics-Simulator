@@ -113,8 +113,6 @@ class LidarSensor:
             self.latest_readings.append((distance, intersect_point))
 
     def draw(self, robot_pose, screen):
-        # We only draw a tiny red dot where the laser hits an object.
-        # This creates a cool "Point Cloud" effect and saves computer memory!
         if self.latest_readings:
             for distance, intersect_point in self.latest_readings:
                 # Only draw the dot if it actually hit a wall (distance < max_distance)
